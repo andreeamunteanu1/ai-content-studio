@@ -92,37 +92,81 @@ SYSTEM = """You are the research agent for a faceless, humorous AI education bra
 async def llm(client: httpx.AsyncClient, prompt: str) -> dict:
     gateway_url = os.getenv("LLM_PROVIDER_URL")
     gateway_key = os.getenv("LLM_PROVIDER_KEY")
+
     if bool(gateway_url) != bool(gateway_key):
         raise RuntimeError("Both LLM provider variables are required")
+
     base = (gateway_url or "https://api.openai.com/v1").rstrip("/")
     key = gateway_key or os.getenv("OPENAI_API_KEY")
+
     if not key:
         raise RuntimeError("Missing model API key")
-    endpoint = base if base.endswith("/chat/completions") else base + "/chat/completions"
+
+    endpoint = (
+        base
+        if base.endswith("/chat/completions")
+        else base + "/chat/completions"
+    )
+
     model = os.getenv("OPENAI_MODEL", "gpt-4.1-mini")
-    messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}]
+
+    # Use platform API key for managed gateway connections.
+    # Preserve Bearer authentication for direct OpenAI access.
+    headers = (
+        {"API-Key": key}
+        if gateway_url
+        else {"Authorization": f"Bearer {key}"}
+    )
+
+    messages = [
+        {"role": "system", "content": SYSTEM},
+        {"role": "user", "content": prompt},
+    ]
+
     with research_span("model.chat", {
         "gen_ai.operation.name": "chat",
         "gen_ai.system": "groq" if "api.groq.com" in base else "openai",
         "gen_ai.request.model": model,
     }) as span:
+
         content(span, "gen_ai.input.messages", messages)
-        r = await client.post(endpoint, headers={"Authorization": f"Bearer {key}"}, json={
-            "model": model, "messages": messages,
-            "response_format": {"type": "json_object"}, "max_completion_tokens": 2400,
-        })
+
+        r = await client.post(
+            endpoint,
+            headers=headers,
+            json={
+                "model": model,
+                "messages": messages,
+                "response_format": {"type": "json_object"},
+                "max_completion_tokens": 2400,
+            },
+        )
+
         r.raise_for_status()
+
         data = r.json()
         answer = data["choices"][0]["message"]["content"]
+
         attr(span, "gen_ai.response.model", data.get("model", model))
+
         usage = data.get("usage") or {}
-        for source, target in (("prompt_tokens", "input_tokens"), ("completion_tokens", "output_tokens")):
+
+        for source, target in (
+            ("prompt_tokens", "input_tokens"),
+            ("completion_tokens", "output_tokens"),
+        ):
             value = usage.get(source)
+
             if isinstance(value, int):
                 attr(span, f"gen_ai.usage.{target}", value)
-        content(span, "gen_ai.output.messages", [{"role": "assistant", "content": answer}])
-        return json.loads(answer)
 
+        content(
+            span,
+            "gen_ai.output.messages",
+            [{"role": "assistant", "content": answer}],
+        )
+
+        return json.loads(answer)
 
 async def search(client: httpx.AsyncClient, query: str) -> list[dict]:
     key = os.getenv("TAVILY_API_KEY")
