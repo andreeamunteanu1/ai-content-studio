@@ -453,7 +453,7 @@ async def llm(client: httpx.AsyncClient, prompt: str) -> dict:
             data.get("usage")
         )
 
-answer = choice["message"]["content"]
+        answer = choice["message"]["content"]
 
         attr(span, "gen_ai.response.model", data.get("model", model))
 
@@ -473,6 +473,7 @@ answer = choice["message"]["content"]
             "gen_ai.output.messages",
             [{"role": "assistant", "content": answer}],
         )
+
 
         return json.loads(answer)
 
